@@ -25,7 +25,7 @@ const timestampFormat = new Intl.DateTimeFormat(undefined, {
 
 const wallProfile: { name: string; about: string; photo: string | null } = {
   name: "Sarah Angelica Bustinera",
-  about: "Welcome to my Wall. Share a thought, a memory, or just say hi.",
+  about: "Hi, I’m Sarah! I built this little corner of the internet to bring back the feeling of an old-school Facebook wall, where friends could stop by, leave a note, and catch up.",
   photo: "/profile.png",
 };
 const wallOwnerFirstName = wallProfile.name.trim().split(/\s+/, 1)[0];
@@ -163,6 +163,7 @@ export default function Home() {
                 <Image
                   src={wallProfile.photo}
                   alt={`Profile photo of ${wallProfile.name}`}
+                  unoptimized
                   width={400}
                   height={400}
                   className="h-full w-full object-cover"
@@ -226,7 +227,7 @@ export default function Home() {
                     name="message"
                     aria-describedby={photoNeedsMessage ? "message-count photo-message-hint" : "message-count"}
                     aria-invalid={messageTooLong}
-                    placeholder="What's on your mind?"
+                    placeholder="Share a thought, a memory, or just say hi!"
                     value={message}
                     onChange={(event) => {
                       setMessage(event.currentTarget.value);
@@ -344,14 +345,22 @@ export default function Home() {
                         </div>
                         <p className="mt-1 whitespace-pre-wrap wrap-anywhere">{post.body}</p>
                         {photoUrl && (
-                          <Image
-                            src={photoUrl}
-                            alt={`Photo shared by ${post.author_name}`}
-                            unoptimized
-                            width={640}
-                            height={480}
-                            className="mt-3 h-auto max-h-96 max-w-full rounded-sm border border-slate-200 object-contain"
-                          />
+                          <a
+                            href={photoUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label={`Open full-size photo shared by ${post.author_name} in a new tab`}
+                            className="mt-3 block w-fit max-w-full cursor-zoom-in rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3b5998]"
+                          >
+                            <Image
+                              src={photoUrl}
+                              alt={`Photo shared by ${post.author_name}`}
+                              unoptimized
+                              width={640}
+                              height={480}
+                              className="h-auto max-h-[min(34svh,14rem)] w-auto max-w-full rounded-sm object-contain ring-1 ring-slate-200 md:max-h-[min(45svh,18rem)]"
+                            />
+                          </a>
                         )}
                         <div className="mt-2 flex items-center gap-3">
                           <button
