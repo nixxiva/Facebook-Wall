@@ -16,7 +16,7 @@ import {
   type Submission,
 } from "@/lib/wall";
 import { useWallFeed } from "./use-wall-feed";
-import { useWallCommentDrafts, useWallLikes, WallComments } from "./wall-interactions";
+import { rememberVisitorName, useWallCommentDrafts, useWallLikes, useWallVisitorName, WallComments } from "./wall-interactions";
 
 const timestampFormat = new Intl.DateTimeFormat(undefined, {
   dateStyle: "medium",
@@ -37,7 +37,9 @@ type PendingPost = {
 };
 
 export default function Home() {
-  const [authorName, setAuthorName] = useState("");
+  const visitorName = useWallVisitorName();
+  const [composerName, setComposerName] = useState<string | null>(null);
+  const authorName = composerName ?? visitorName;
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
@@ -149,9 +151,17 @@ export default function Home() {
   return (
     <main className="min-h-dvh bg-[#eef1f5] px-3 py-3 text-[#1c2738] sm:px-6 sm:py-5">
       <div className="mx-auto max-w-6xl border border-[#d4dbe5] bg-white shadow-sm">
-      <header className="border-b border-[#31558a] bg-[#3b76c4] text-white">
-        <div className="px-5 py-3 sm:px-7">
-          <h1 className="text-2xl font-bold tracking-tight">wall</h1>
+      <header className="border-b border-[#293f67] bg-[#3d5f98] text-white">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 px-4 py-2.5 sm:px-6">
+          <h1 className="text-xl font-bold tracking-tight">sarah’s wall</h1>
+          <div aria-hidden="true" className="hidden max-w-56 flex-1 rounded-sm border border-[#91a6c4] bg-[#f5f7fb] px-2 py-1 text-xs text-slate-500 sm:block">
+            Search
+          </div>
+          <div aria-hidden="true" className="ml-auto flex items-center gap-4 text-xs font-semibold text-[#e6ecf6]">
+            <span>Home</span>
+            <span>Profile</span>
+            <span>Account</span>
+          </div>
         </div>
       </header>
 
@@ -209,9 +219,12 @@ export default function Home() {
                   aria-invalid={nameTooLong}
                   aria-describedby={nameTooLong ? "name-error" : undefined}
                   onChange={(event) => {
-                    setAuthorName(event.currentTarget.value);
+                    const value = event.currentTarget.value;
+                    setComposerName(value);
+                    rememberVisitorName(value);
                     clearPending();
                   }}
+                  onBlur={() => { if (!nameTooLong) setComposerName(null); }}
                   className="mt-1 min-h-11 w-full rounded-sm border border-slate-300 px-3 text-base outline-none placeholder:text-slate-500 focus-visible:border-[#3b5998] focus-visible:ring-2 focus-visible:ring-[#3b5998]/30 aria-invalid:border-red-700 sm:max-w-xs"
                 />
                 {nameTooLong && (
@@ -220,7 +233,7 @@ export default function Home() {
                   </p>
                 )}
 
-                <div className="mt-3">
+                <div className="mt-3 rounded-sm border border-[#c4cfdd] bg-white focus-within:border-[#3b76c4] focus-within:ring-2 focus-within:ring-[#3b76c4]/20">
                   <label htmlFor="message" className="sr-only">Message</label>
                   <Textarea
                     id="message"
@@ -234,40 +247,39 @@ export default function Home() {
                       clearPending();
                     }}
                   />
-                </div>
-
-                <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
-                  {photosEnabled && (
-                    <>
-                      <input
-                        id="post-photo"
-                        ref={photoInput}
-                        type="file"
-                        accept={PHOTO_TYPES}
-                        onChange={selectPhoto}
-                        hidden
-                      />
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-[#d8e0ea] bg-[#f1f4f8] px-2 py-1">
+                    {photosEnabled && (
+                      <>
+                        <input
+                          id="post-photo"
+                          ref={photoInput}
+                          type="file"
+                          accept={PHOTO_TYPES}
+                          onChange={selectPhoto}
+                          hidden
+                        />
+                        <button
+                          type="button"
+                          aria-describedby={photoError ? "photo-error" : undefined}
+                          onClick={() => photoInput.current?.click()}
+                          className="inline-flex min-h-11 items-center rounded-sm border border-[#3b5998] bg-slate-50 px-3 text-sm font-semibold text-[#2d466d] hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3b5998] disabled:opacity-60"
+                        >
+                          {photo ? "Change photo" : "Add photo"}
+                        </button>
+                      </>
+                    )}
+                    <div className="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
+                      <span id="message-count" className={messageTooLong ? "text-sm text-red-700" : "text-sm text-slate-600"}>
+                        {length} / {MESSAGE_LIMIT} characters
+                      </span>
                       <button
-                        type="button"
-                        aria-describedby={photoError ? "photo-error" : undefined}
-                        onClick={() => photoInput.current?.click()}
-                        className="inline-flex min-h-11 items-center rounded-sm border border-[#3b5998] bg-slate-50 px-3 text-sm font-semibold text-[#2d466d] hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3b5998] disabled:opacity-60"
+                        type="submit"
+                        disabled={!canShare || saving}
+                        className="min-h-11 rounded-sm bg-[#3b5998] px-5 text-sm font-semibold text-white enabled:hover:bg-[#2d466d] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3b5998] disabled:bg-slate-200 disabled:text-slate-600"
                       >
-                        {photo ? "Change photo" : "Add photo"}
+                        {saving ? "Sharing…" : "Share"}
                       </button>
-                    </>
-                  )}
-                  <div className="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
-                    <span id="message-count" className={messageTooLong ? "text-sm text-red-700" : "text-sm text-slate-600"}>
-                      {length} / {MESSAGE_LIMIT} characters
-                    </span>
-                    <button
-                      type="submit"
-                      disabled={!canShare || saving}
-                      className="min-h-11 rounded-sm bg-[#3b5998] px-5 text-sm font-semibold text-white enabled:hover:bg-[#2d466d] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3b5998] disabled:bg-slate-200 disabled:text-slate-600"
-                    >
-                      {saving ? "Sharing…" : "Share"}
-                    </button>
+                    </div>
                   </div>
                 </div>
                 {photosEnabled && photo && (
@@ -388,8 +400,13 @@ export default function Home() {
                           <WallComments
                             postId={post.id}
                             draft={commentDrafts.drafts[post.id]}
-                            onEdit={(field, value) => commentDrafts.editDraft(post.id, field, value)}
-                            onSubmit={() => void commentDrafts.submitDraft(post.id)}
+                            visitorName={visitorName}
+                            onEdit={(text) => commentDrafts.editDraft(post.id, text)}
+                            onNameChange={(name) => {
+                              setComposerName(null);
+                              rememberVisitorName(name);
+                            }}
+                            onSubmit={() => void commentDrafts.submitDraft(post.id, visitorName)}
                           />
                         )}
                       </article>

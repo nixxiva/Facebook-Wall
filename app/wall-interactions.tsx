@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   getWallClient,
   loadComments,
@@ -16,7 +16,47 @@ import {
 } from "@/lib/wall";
 
 const LIKE_TOKEN_KEY = "my-wall-like-token";
+const VISITOR_NAME_KEY = "my-wall-visitor-name";
+const VISITOR_NAME_EVENT = "wall:visitor-name";
 let fallbackToken: string | undefined;
+let fallbackVisitorName: string | undefined;
+
+function readVisitorName() {
+  if (fallbackVisitorName !== undefined) return fallbackVisitorName;
+  try {
+    const name = localStorage.getItem(VISITOR_NAME_KEY)?.trim() ?? "";
+    return Array.from(name).length <= NAME_LIMIT ? name : "";
+  } catch {
+    return "";
+  }
+}
+
+function subscribeToVisitorName(update: () => void) {
+  window.addEventListener(VISITOR_NAME_EVENT, update);
+  window.addEventListener("storage", update);
+  return () => {
+    window.removeEventListener(VISITOR_NAME_EVENT, update);
+    window.removeEventListener("storage", update);
+  };
+}
+
+export function useWallVisitorName() {
+  return useSyncExternalStore(subscribeToVisitorName, readVisitorName, () => "");
+}
+
+export function rememberVisitorName(value: string) {
+  const name = value.trim();
+  if (Array.from(name).length > NAME_LIMIT) return;
+
+  try {
+    if (name) localStorage.setItem(VISITOR_NAME_KEY, name);
+    else localStorage.removeItem(VISITOR_NAME_KEY);
+    fallbackVisitorName = undefined;
+  } catch {
+    fallbackVisitorName = name;
+  }
+  window.dispatchEvent(new Event(VISITOR_NAME_EVENT));
+}
 
 function browserToken() {
   try {
@@ -109,27 +149,26 @@ export function useWallLikes(posts: Post[] | null) {
 }
 
 type CommentFormDraft = {
-  author: string;
   text: string;
   savedCount: number;
   request?: { status: "saving" | "failed"; submission: CommentDraft };
 };
 
-const emptyCommentDraft: CommentFormDraft = { author: "", text: "", savedCount: 0 };
+const emptyCommentDraft: CommentFormDraft = { text: "", savedCount: 0 };
 
 export function useWallCommentDrafts() {
   const [drafts, setDrafts] = useState<Record<string, CommentFormDraft>>({});
   const inFlight = useRef(new Set<string>());
 
-  function editDraft(postId: string, field: "author" | "text", value: string) {
+  function editDraft(postId: string, text: string) {
     setDrafts((current) => {
       const draft = current[postId] ?? emptyCommentDraft;
       if (draft.request?.status === "saving") return current;
-      return { ...current, [postId]: { ...draft, [field]: value, request: undefined } };
+      return { ...current, [postId]: { ...draft, text, request: undefined } };
     });
   }
 
-  async function submitDraft(postId: string) {
+  async function submitDraft(postId: string, visitorName: string) {
     const supabase = getWallClient();
     const draft = drafts[postId];
     if (!supabase || !draft || inFlight.current.has(postId)) return;
@@ -137,7 +176,7 @@ export function useWallCommentDrafts() {
     const submission = draft.request?.submission ?? {
       id: crypto.randomUUID(),
       post_id: postId,
-      author_name: draft.author.trim() || "Anonymous",
+      author_name: visitorName || "Anonymous",
       body: draft.text.trim(),
     };
     inFlight.current.add(postId);
@@ -151,7 +190,7 @@ export function useWallCommentDrafts() {
       setDrafts((current) => ({
         ...current,
         [postId]: saved
-          ? { author: draft.author, text: "", savedCount: draft.savedCount + 1 }
+          ? { text: "", savedCount: draft.savedCount + 1 }
           : { ...draft, request: { status: "failed", submission } },
       }));
     } finally {
@@ -165,21 +204,26 @@ export function useWallCommentDrafts() {
 export function WallComments({
   postId,
   draft = emptyCommentDraft,
+  visitorName,
   onEdit,
+  onNameChange,
   onSubmit,
 }: {
   postId: string;
   draft?: CommentFormDraft;
-  onEdit: (field: "author" | "text", value: string) => void;
+  visitorName: string;
+  onEdit: (text: string) => void;
+  onNameChange: (value: string) => void;
   onSubmit: () => void;
 }) {
   const [comments, setComments] = useState<WallComment[] | null>(null);
   const [readError, setReadError] = useState("");
   const [revision, setRevision] = useState(0);
+  const [nameEdit, setNameEdit] = useState<string | null>(null);
   const saving = draft.request?.status === "saving";
-  const authorName = draft.author.trim() || "Anonymous";
+  const authorName = visitorName || "Anonymous";
   const body = draft.text.trim();
-  const nameLong = Array.from(authorName).length > NAME_LIMIT;
+  const nameLong = nameEdit !== null && Array.from(nameEdit.trim()).length > NAME_LIMIT;
   const textLong = Array.from(draft.text).length > MESSAGE_LIMIT;
 
   useEffect(() => {
@@ -202,11 +246,18 @@ export function WallComments({
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!saving && body && !nameLong && !textLong) onSubmit();
+    if (!saving && body && !textLong) onSubmit();
+  }
+
+  function saveName(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (nameEdit === null || nameLong || saving) return;
+    onNameChange(nameEdit);
+    setNameEdit(null);
   }
 
   return (
-    <section aria-label="Comments" className="mt-2 border-t border-slate-200 bg-slate-50 px-3 py-3">
+    <section aria-label="Comments" className="mt-1 border-t border-slate-200 bg-slate-50 px-2 py-2 sm:px-3">
       {readError && (
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <p role="status">{readError}</p>
@@ -227,41 +278,84 @@ export function WallComments({
           ))}
         </ul>
       )}
-      <form onSubmit={submit} className="mt-3">
-        <fieldset disabled={saving} className="grid min-w-0 gap-2">
+      <div className="mt-1 flex flex-wrap items-center gap-x-2 text-sm text-slate-600">
+        <p className="wrap-anywhere">
+          Commenting as <strong className="text-[#2d466d]">{authorName}</strong>
+        </p>
+        <button
+          type="button"
+          aria-expanded={nameEdit !== null}
+          disabled={saving}
+          onClick={() => setNameEdit(nameEdit === null ? visitorName : null)}
+          className="min-h-10 text-[#2d466d] underline disabled:opacity-60"
+        >
+          {visitorName ? "Change" : "Add name"}
+        </button>
+      </div>
+      {nameEdit !== null && (
+        <form onSubmit={saveName} className="mt-1">
           <label className="grid gap-1 text-sm">
-            Name (optional)
+            Your name (optional)
             <input
-              value={draft.author}
+              value={nameEdit}
               placeholder="Anonymous"
               aria-invalid={nameLong}
-              onChange={(event) => onEdit("author", event.currentTarget.value)}
+              aria-describedby={nameLong ? "comment-name-error" : undefined}
+              disabled={saving}
+              onChange={(event) => setNameEdit(event.currentTarget.value)}
               className="min-h-10 rounded-sm border border-slate-300 bg-white px-2 text-base sm:max-w-xs"
             />
           </label>
-          <label className="grid gap-1 text-sm">
-            Comment
+          {nameLong && <p id="comment-name-error" className="mt-1 text-sm text-red-700">Use up to {NAME_LIMIT} characters for your name.</p>}
+          <div className="flex flex-wrap gap-x-3 text-sm">
+            <button type="submit" disabled={saving || nameLong} className="min-h-11 font-semibold text-[#2d466d] disabled:opacity-60">Save name</button>
+            <button type="button" onClick={() => setNameEdit(null)} className="min-h-11 text-[#2d466d] underline">Cancel</button>
+            {visitorName && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  onNameChange("");
+                  setNameEdit(null);
+                }}
+                className="min-h-11 text-[#2d466d] underline disabled:opacity-60"
+              >
+                Clear name
+              </button>
+            )}
+          </div>
+        </form>
+      )}
+      <form onSubmit={submit} className="mt-1">
+        <fieldset disabled={saving} className="flex min-w-0 flex-wrap items-start gap-2">
+          <label className="min-w-0 flex-1">
+            <span className="sr-only">Comment</span>
             <textarea
               value={draft.text}
-              rows={2}
+              rows={1}
+              placeholder="Write a comment..."
               aria-invalid={textLong}
-              onChange={(event) => onEdit("text", event.currentTarget.value)}
-              className="w-full resize-y rounded-sm border border-slate-300 bg-white p-2 text-base"
+              onChange={(event) => onEdit(event.currentTarget.value)}
+              className="min-h-11 w-full resize-y rounded-sm border border-slate-300 bg-white px-2 py-2 text-base"
             />
           </label>
-          {(nameLong || textLong) && (
-            <p className="text-sm text-red-700">Use up to {NAME_LIMIT} characters for your name and {MESSAGE_LIMIT} for your comment.</p>
-          )}
           <button
             type="submit"
-            disabled={saving || !body || nameLong || textLong}
-            className="min-h-11 justify-self-start rounded-sm bg-[#3b5998] px-3 text-sm font-semibold text-white disabled:bg-slate-200 disabled:text-slate-600"
+            disabled={saving || !body || textLong}
+            className="min-h-11 rounded-sm bg-[#3b5998] px-3 text-sm font-semibold text-white disabled:bg-slate-200 disabled:text-slate-600"
           >
             {saving ? "Posting…" : "Post comment"}
           </button>
+          {textLong && (
+            <p className="w-full text-sm text-red-700">Use up to {MESSAGE_LIMIT} characters for your comment.</p>
+          )}
         </fieldset>
         {draft.request?.status === "failed" && (
-          <p role="alert" className="mt-2 text-sm text-red-700">Couldn&apos;t save your comment. Your draft is still here.</p>
+          <p role="alert" className="mt-2 text-sm text-red-700">
+            Couldn&apos;t save your comment. Your draft is still here.
+            {draft.request.submission.author_name !== authorName &&
+              ` Retrying this reply uses the original name, ${draft.request.submission.author_name}.`}
+          </p>
         )}
       </form>
     </section>
