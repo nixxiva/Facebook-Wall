@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getWallClient, loadPosts, type Post } from "@/lib/wall";
+
+const FEED_READ_TIMEOUT_MS = 10_000;
 
 type Feed = {
   posts: Post[] | null;
@@ -11,16 +13,16 @@ type Feed = {
 
 export function useWallFeed() {
   const [feed, setFeed] = useState<Feed>({ posts: null });
-  const [revision, setRevision] = useState(0);
   const [liveUnavailable, setLiveUnavailable] = useState(false);
-
-  function refresh() {
-    setRevision((current) => current + 1);
-  }
+  const requestRead = useRef<((postId?: Post["id"]) => void) | null>(null);
 
   useEffect(() => {
     const supabase = getWallClient();
-    const controller = new AbortController();
+    const lifetime = new AbortController();
+    const queuedPostIds = new Set<Post["id"]>();
+    let visiblePostIds = new Set<Post["id"]>();
+    let refreshQueued = false;
+    let reading = false;
 
     async function readFeed() {
       if (!supabase) {
@@ -28,48 +30,75 @@ export function useWallFeed() {
       }
 
       try {
-        const { data, error, photosEnabled } = await loadPosts(supabase, controller.signal);
+        const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(FEED_READ_TIMEOUT_MS)]);
+        const { data, error, photosEnabled } = await loadPosts(supabase, signal);
         return { data, photosEnabled, error: error ? "Couldn't load posts. Try again." : undefined };
       } catch {
         return { data: null, error: "Couldn't load posts. Try again." };
       }
     }
 
-    void readFeed().then(({ data, photosEnabled, error }) => {
-      if (controller.signal.aborted) return;
-      setFeed((current) => ({
-        posts: data ?? current.posts,
-        photosEnabled: data ? photosEnabled : current.photosEnabled,
-        error,
-      }));
-    });
+    async function drainReads() {
+      if (reading) return;
+      reading = true;
 
-    return () => controller.abort();
-  }, [revision]);
+      try {
+        while (!lifetime.signal.aborted && (refreshQueued || queuedPostIds.size > 0)) {
+          refreshQueued = false;
+          queuedPostIds.clear();
 
-  useEffect(() => {
-    const supabase = getWallClient();
-    if (!supabase) return;
+          const { data, photosEnabled, error } = await readFeed();
+          if (lifetime.signal.aborted) return;
 
-    let active = true;
-    const retryRead = () => {
-      if (active) setRevision((current) => current + 1);
-    };
+          if (data) {
+            visiblePostIds = new Set(data.map((post) => post.id));
+            for (const id of visiblePostIds) queuedPostIds.delete(id);
+          }
+
+          setFeed((current) => ({
+            posts: data ?? current.posts,
+            photosEnabled: data ? photosEnabled : current.photosEnabled,
+            error,
+          }));
+        }
+      } finally {
+        reading = false;
+      }
+    }
+
+    function queueRead(postId?: Post["id"]) {
+      if (lifetime.signal.aborted) return;
+      if (postId === undefined) refreshQueued = true;
+      else if (!visiblePostIds.has(postId)) queuedPostIds.add(postId);
+      void drainReads();
+    }
+
+    requestRead.current = queueRead;
+    queueRead();
 
     const channel = supabase
-      .channel(`wall-posts-${crypto.randomUUID()}`)
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "posts" }, retryRead)
+      ?.channel(`wall-posts-${crypto.randomUUID()}`)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "posts" }, (event) => {
+        const id: unknown = event.new.id;
+        queueRead(typeof id === "string" && id !== "" ? id : undefined);
+      })
       .subscribe((status) => {
-        if (!active) return;
+        if (lifetime.signal.aborted) return;
         setLiveUnavailable(status !== "SUBSCRIBED");
-        if (status === "SUBSCRIBED") retryRead();
+        if (status === "SUBSCRIBED") queueRead();
       });
 
     return () => {
-      active = false;
-      void supabase.removeChannel(channel);
+      lifetime.abort();
+      requestRead.current = null;
+      if (channel) void supabase?.removeChannel(channel);
     };
   }, []);
 
-  return { ...feed, liveUnavailable, refresh };
+  return {
+    ...feed,
+    liveUnavailable,
+    refresh: () => requestRead.current?.(),
+    postCommitted: (id: Post["id"]) => requestRead.current?.(id),
+  };
 }

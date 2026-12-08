@@ -49,7 +49,7 @@ export default function Home() {
   const savingRef = useRef(false);
   const photoInput = useRef<HTMLInputElement>(null);
   const [commentsFor, setCommentsFor] = useState<string | null>(null);
-  const { posts, photosEnabled, error: feedError, liveUnavailable, refresh } = useWallFeed();
+  const { posts, photosEnabled, error: feedError, liveUnavailable, refresh, postCommitted } = useWallFeed();
   const interactions = useWallLikes(posts);
   const commentDrafts = useWallCommentDrafts();
 
@@ -142,7 +142,7 @@ export default function Home() {
       setMessage("");
       setPhoto(null);
       setPhotoError("");
-      refresh();
+      postCommitted(draft.submission.id);
     } finally {
       savingRef.current = false;
       setSaving(false);
