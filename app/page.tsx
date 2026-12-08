@@ -36,6 +36,30 @@ type PendingPost = {
   photo?: { file: File; path: string; status: "new" | "attempted" | "uploaded" };
 };
 
+function FeedPhoto({ src, alt }: { src: string; alt: string }) {
+  const [useOriginal, setUseOriginal] = useState(false);
+
+  return (
+    <Image
+      key={useOriginal ? "original" : "optimized"}
+      src={src}
+      alt={alt}
+      unoptimized={useOriginal}
+      onError={useOriginal ? undefined : () => setUseOriginal(true)}
+      onLoad={useOriginal ? undefined : ({ currentTarget }) => {
+        // A successful optimization can round a tiny image down to zero CSS pixels.
+        if (currentTarget.naturalWidth === 0 || currentTarget.naturalHeight === 0) {
+          setUseOriginal(true);
+        }
+      }}
+      width={640}
+      height={480}
+      sizes="(min-width: 75rem) 51rem, (min-width: 64rem) calc(100vw - 24.5rem), (min-width: 48rem) calc(100vw - 21.5rem), (min-width: 40rem) calc(100vw - 6.5rem), calc(100vw - 3.5rem)"
+      className="h-auto max-h-[min(34svh,14rem)] w-auto max-w-full rounded-sm object-contain ring-1 ring-slate-200 md:max-h-[min(45svh,18rem)]"
+    />
+  );
+}
+
 export default function Home() {
   const visitorName = useWallVisitorName();
   const [composerName, setComposerName] = useState<string | null>(null);
@@ -49,7 +73,7 @@ export default function Home() {
   const savingRef = useRef(false);
   const photoInput = useRef<HTMLInputElement>(null);
   const [commentsFor, setCommentsFor] = useState<string | null>(null);
-  const { posts, photosEnabled, error: feedError, liveUnavailable, refresh } = useWallFeed();
+  const { posts, photosEnabled, error: feedError, liveUnavailable, refresh, postCommitted } = useWallFeed();
   const interactions = useWallLikes(posts);
   const commentDrafts = useWallCommentDrafts();
 
@@ -142,7 +166,7 @@ export default function Home() {
       setMessage("");
       setPhoto(null);
       setPhotoError("");
-      refresh();
+      postCommitted(draft.submission.id);
     } finally {
       savingRef.current = false;
       setSaving(false);
@@ -365,13 +389,10 @@ export default function Home() {
                             aria-label={`Open full-size photo shared by ${post.author_name} in a new tab`}
                             className="mt-3 block w-fit max-w-full cursor-zoom-in rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3b5998]"
                           >
-                            <Image
+                            <FeedPhoto
+                              key={photoUrl}
                               src={photoUrl}
                               alt={`Photo shared by ${post.author_name}`}
-                              unoptimized
-                              width={640}
-                              height={480}
-                              className="h-auto max-h-[min(34svh,14rem)] w-auto max-w-full rounded-sm object-contain ring-1 ring-slate-200 md:max-h-[min(45svh,18rem)]"
                             />
                           </a>
                         )}
