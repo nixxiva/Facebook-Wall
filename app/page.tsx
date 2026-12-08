@@ -114,6 +114,7 @@ export default function Home() {
       };
     }
     const draft = pending.current;
+    const retryMessage = `Your draft is still here. Select Share to retry as ${draft.submission.author_name}.`;
 
     savingRef.current = true;
     setSaving(true);
@@ -125,7 +126,7 @@ export default function Home() {
         draft.photo.status = "attempted";
         const worked = await uploadPhoto(supabase, draft.photo.path, draft.photo.file, retry).catch(() => false);
         if (!worked) {
-          setSaveError("Couldn't upload your photo. Your draft is still here. Try again.");
+          setSaveError(`Couldn't upload your photo. ${retryMessage}`);
           return;
         }
         draft.photo.status = "uploaded";
@@ -133,7 +134,7 @@ export default function Home() {
 
       const saved = await savePost(supabase, draft.submission).catch(() => false);
       if (!saved) {
-        setSaveError("Couldn't save your post. Your draft is still here. Try again.");
+        setSaveError(`Couldn't save your post. ${retryMessage}`);
         return;
       }
 
